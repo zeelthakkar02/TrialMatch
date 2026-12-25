@@ -7,21 +7,21 @@ My study guide for TrialMatch: concepts, diagrams and interview Q&A, one section
 ## Lesson 0: The big picture (2026-12-19)
 
 ### The problem
-Clinical trials test new medicines and each has 10–40 eligibility rules. Doctors can't read thousands of trials, so patients miss options and trials can't recruit. TrialMatch is a **job-matcher**: trial = job posting, eligibility rules = requirements, patient record = resume.
+Clinical trials test new medicines and each has 10–40 eligibility rules. Doctors can't read thousands of trials, so patients miss options and trials can't recruit. TrialMatch compares a patient's record with each trial's rules and shows which are met, not met or unknown.
 
-### The pieces (restaurant analogy)
-| Piece | Analogy | In TrialMatch |
-|---|---|---|
-| Frontend (React) | Dining room | Pages to log in, enter a patient, watch progress, see results |
-| Backend API (FastAPI) | Waiter | Validates, records the order, replies immediately |
-| Queue (Redis) | Order tickets | Jobs waiting to run |
-| Worker (arq) | Kitchen | Does the slow work (search + LLM calls) |
-| Database (Postgres + pgvector) | Filing cabinet | Users, runs, progress events, results, trial embeddings |
-| AI workflow (LangGraph) | Recipe | Fixed steps with branches, parallel work and a pause to ask a doctor |
-| LLM (Groq / Gemini / Ollama) | Clever assistant who sometimes invents things | Reads notes and rules; its answers get verified |
+### The pieces
+| Piece | What it does |
+|---|---|
+| Frontend (React) | Pages to log in, enter a patient, watch progress, see results |
+| Backend API (FastAPI) | Validates the request, saves it, replies immediately |
+| Queue (Redis) | Jobs waiting to run |
+| Worker (arq) | Does the slow work (search + LLM calls) |
+| Database (Postgres + pgvector) | Users, runs, progress events, results, trial embeddings |
+| AI workflow (LangGraph) | Fixed steps with branches, parallel work and a pause to ask a doctor |
+| LLM (Groq / Gemini / Ollama) | Reads notes and rules; its answers get verified |
 
 ```
-Browser ──"start a run"──▶ API ──ticket──▶ Redis ──▶ Worker runs LangGraph steps
+Browser ──"start a run"──▶ API ───job────▶ Redis ──▶ Worker runs LangGraph steps
    ▲                        │                             │
    └── live progress (SSE) ─┴──────── saved in Postgres ◀─┘
 ```
@@ -39,7 +39,7 @@ Browser ──"start a run"──▶ API ──ticket──▶ Redis ──▶ W
 
 ### Glossary
 - **API**: a set of URLs a program can call to ask another program to do something.
-- **Queue**: a waiting line of jobs; the API adds jobs, workers take them.
+- **Queue**: a list of jobs in Redis. The API adds jobs, workers take them in order.
 - **Worker**: a separate process that does slow jobs from the queue.
 - **LLM**: large language model; predicts text, useful for reading messy language, but can be wrong.
 - **Embedding**: a list of numbers representing meaning, so similar texts have similar numbers.
@@ -57,8 +57,8 @@ A: A run takes minutes (many LLM calls and API searches). Holding an HTTP reques
 Postgres, Redis and the API start together with `make up`. The API has settings, one error format, JSON logs and health checks.
 
 ### Sessions vs JWT
-- **Session cookie** = coat check ticket: a meaningless number the server looks up. Logout crosses it out immediately.
-- **JWT** = signed wristband: readable without a lookup, but valid until it expires, even after logout.
+- **Session cookie**: a random ID. The server looks it up in the `sessions` table on every request. Logout deletes the row, so the ID stops working immediately.
+- **JWT**: signed data (user, expiry). The server checks the signature without a lookup, so it stays valid until it expires, even after logout.
 - We chose sessions: see [ADR 0001](decisions/0001-session-cookies.md).
 
 ### Path of a request
@@ -68,7 +68,7 @@ request → RequestContextMiddleware (adds request_id) → route → response
 ```
 
 ### Glossary
-- **Middleware**: code that wraps every request, like a security desk everyone walks past.
+- **Middleware**: code that runs before and after every request.
 - **Request ID**: a unique number per request. The user can quote it, and we can find the matching logs.
 - **Liveness**: "is the process running?" **Readiness**: "can it reach its database and Redis?"
 - **Health check**: a question Docker asks repeatedly to know whether a container works.
@@ -87,7 +87,7 @@ A: If Redis is down, restarting the API won't help. It is alive but not ready, s
 ## M1, part 1: Users and sessions tables (2026-12-21)
 
 ### Migrations
-A migration is a numbered file with two functions: `upgrade` (make the change) and `downgrade` (undo it). It is like a git commit for the database. The `alembic_version` table remembers the last one applied.
+A migration is a numbered file with two functions: `upgrade` (make the change) and `downgrade` (undo it). It is stored in git with the code. The `alembic_version` table remembers the last one applied.
 ```
 change a model → make migration name="..." → READ the generated file → make migrate → make test
 ```
@@ -105,7 +105,7 @@ users (id, email, password_hash, created_at)
 ### Glossary
 - **ORM** (SQLAlchemy): lets us use Python classes instead of writing SQL by hand.
 - **Primary key**: the column that uniquely identifies a row. **Foreign key**: a column pointing to a row in another table.
-- **Constraint**: a rule the database refuses to break. **Index**: like a book's index, it finds rows without reading them all.
+- **Constraint**: a rule the database refuses to break. **Index**: a sorted structure that lets Postgres find rows without reading the whole table.
 - **Hash**: a one-way scramble. Easy to compute, not practical to reverse.
 - **Integration test**: tests our code together with a real service, here Postgres.
 
@@ -176,7 +176,7 @@ main.tsx → App.tsx (which page for which URL?)
 - **Component**: a reusable piece of the page. **Hook**: a function starting with `use` that gives a component data or behaviour.
 - **TanStack Query**: fetches server data and keeps a shared copy, so every component sees the same user.
 - **zod**: describes what valid data looks like and checks it.
-- **Proxy**: a middleman that passes requests on.
+- **Proxy**: a server that forwards requests to another server.
 - **Mock**: a fake version of something, here the API, used in tests.
 
 ### Interview Q&A
@@ -185,3 +185,79 @@ A: An empty shell. The page hides things only for convenience. Every request for
 
 **Q: Why not keep the login token in localStorage?**
 A: Any script on the page can read localStorage, so one injected script could steal it. JavaScript can't read an HttpOnly cookie.
+
+---
+
+## M1, part 4: Background runs (2026-12-25)
+
+### What happens when a run starts
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant A as API
+    participant P as Postgres
+    participant R as Redis
+    participant W as Worker
+    B->>A: POST /runs + Idempotency-Key
+    A->>P: INSERT run (status = queued)
+    A->>R: enqueue execute_run(run_id)
+    A-->>B: 202 Accepted + run id
+    W->>R: take next job
+    W->>P: status = running
+    loop each LangGraph step
+        W->>P: event step_started
+        W->>W: do the slow work
+        W->>P: checkpoint (LangGraph state)
+        W->>P: event step_completed + progress
+    end
+    W->>P: status = completed + result
+    B->>A: GET /runs/{id}
+    A->>P: SELECT run
+    A-->>B: status, step, progress, result
+```
+
+### What is stored where
+| Place | Holds | Written by |
+|---|---|---|
+| `runs` | Latest state: status, step, progress, result | API creates, worker updates |
+| `run_events` | Every progress event, numbered per run | Worker |
+| `checkpoints` tables | LangGraph's state after each step | LangGraph |
+| Redis `arq:queue` | IDs of jobs waiting or in progress | API adds, worker removes |
+
+### Status changes
+```mermaid
+stateDiagram-v2
+    [*] --> queued: POST /runs
+    queued --> running: worker takes the job
+    running --> running: worker restarts, continues from checkpoint
+    running --> completed
+    running --> failed
+```
+
+### Worker stopped during step 2 (measured)
+```
+seq  event           step          time
+ 1   started                       55:25
+ 2   step_started    read_note     55:25
+ 3   step_completed  read_note     55:28   ← checkpoint saved
+ 4   step_started    find_trials   55:28   ← worker stopped here
+ 5   resumed                       55:34   ← worker back, loads the checkpoint
+ 6   step_started    find_trials   55:34   ← only the unfinished step runs again
+```
+How it decides: `graph.aget_state(config)` looks up checkpoints by `thread_id` (our run id). If there are any, we call `astream(None, config)`, and `None` tells LangGraph to continue from the saved state.
+
+### Glossary
+- **202 Accepted**: the request is valid and saved, but the work isn't finished.
+- **Idempotency key**: a random value sent with a request. Sending the same key again returns the first result instead of doing the work twice.
+- **Checkpoint**: the workflow's state saved after a step. **thread_id**: the key it is saved under.
+- **Graph / node / edge / state** (LangGraph): the workflow / one step / the order between steps / the data passed along.
+
+### Interview Q&A
+**Q: The user double-clicks "Start". How do you avoid two runs?**
+A: Both requests carry the same idempotency key. A unique constraint on (user_id, idempotency_key) lets only one row in, and the second request gets that same run back.
+
+**Q: The worker dies halfway. What happens?**
+A: The job is still in Redis, so a worker picks it up again. It loads the last checkpoint and continues with the unfinished step. That step runs twice, so its side effects must be safe to repeat.
+
+**Q: Why commit the run before adding the job to the queue?**
+A: The worker could take the job before the row is visible to it, find nothing and skip it.

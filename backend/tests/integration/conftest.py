@@ -52,12 +52,12 @@ def anyio_backend() -> str:
 
 @pytest.fixture
 async def db(alembic_config: Config) -> AsyncIterator[AsyncSession]:
-    """A database session whose changes are undone after each test."""
+    """A database session. All users, and everything they own, are deleted after each test."""
     engine = create_async_engine(alembic_config.attributes["database_url"], poolclass=NullPool)
     async with AsyncSession(engine, expire_on_commit=False) as session:
         yield session
-        await session.rollback()
     await engine.dispose()
+    await _delete_all_users(alembic_config.attributes["database_url"])
 
 
 async def _delete_all_users(database_url: str) -> None:

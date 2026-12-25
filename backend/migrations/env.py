@@ -11,8 +11,13 @@ import app.db.models  # noqa: F401  (registers the tables on Base)
 from app.db.base import Base
 
 
+def is_ours(name: str | None, type_: str, _parents: object) -> bool:
+    # LangGraph creates and updates its checkpoint tables itself, so leave those alone.
+    return not (type_ == "table" and name is not None and name.startswith("checkpoint"))
+
+
 def run_migrations(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=Base.metadata)
+    context.configure(connection=connection, target_metadata=Base.metadata, include_name=is_ours)
     with context.begin_transaction():
         context.run_migrations()
 

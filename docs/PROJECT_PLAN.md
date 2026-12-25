@@ -9,6 +9,7 @@
 |---|---|
 | 2026-12-19 | Architecture (C1) agreed as-is. |
 | 2026-12-19 | Primary LLM to start: **Groq free tier** (`LLM_PROVIDER=groq`). Embeddings: **Gemini free tier** (`gemini-embedding-001`, output dimensionality 768) behind `integrations/embeddings.py`. Ollama added later as fallback/bake-off candidate, run **natively on macOS** (Docker on macOS has no GPU access) and reached from containers at `http://host.docker.internal:11434`. Final defaults still decided by the M5 bake-off. |
+| 2026-12-25 | `arq` 0.28 requires `redis<6`, so redis-py stays on 5.x. Checkpoint tables are managed by LangGraph and ignored by Alembic. Real steps replace the pretend graph in M3. |
 | 2026-12-21 | Auth uses **server-side session cookies instead of JWT** ([ADR 0001](decisions/0001-session-cookies.md)). |
 | 2026-12-19 | Local Python 3.12 managed with **uv**; the backend itself runs in Docker. |
 
