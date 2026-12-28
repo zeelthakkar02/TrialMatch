@@ -19,14 +19,17 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from app.ai.graph import build_graph
+from app.ai.graph import STEPS, build_graph
 from app.core.config import Settings
-from app.db.models import Run, User
+from app.db.models import Run, RunStatus, User
 from app.main import create_app
 from app.workers.settings import checkpoint_pool
+from app.workers.tasks import execute_run
 
 TEST_DATABASE = "trialmatch_test"
 TEST_REDIS_URL = "redis://127.0.0.1:6389/15"  # database 15, separate from the app's 0
+ANSWERS = {"heart_failure": "No"}
+RESULT = {"steps_done": list(STEPS), "answers": ANSWERS}
 
 
 async def _recreate_test_database(admin_url: str) -> None:
@@ -109,8 +112,25 @@ async def ctx(alembic_config: Config, db: AsyncSession) -> AsyncIterator[dict[st
         checkpointer = AsyncPostgresSaver(pool)
         await checkpointer.setup()
         async with ArqRedis.from_url(TEST_REDIS_URL) as redis:
+            await redis.flushdb()
             graph = build_graph(checkpointer, step_seconds=0)
             yield {"engine": db.bind, "redis": redis, "graph": graph}
+
+
+async def answer(db: AsyncSession, run: Run) -> None:
+    """What the API saves when the user answers."""
+    await db.refresh(run)
+    run.status, run.answers = RunStatus.QUEUED, ANSWERS
+    await db.commit()
+
+
+async def execute_to_the_end(ctx: dict[str, Any], db: AsyncSession, run: Run) -> None:
+    await execute_run(ctx, str(run.id))
+    await db.refresh(run)
+    assert run.status == RunStatus.AWAITING_INPUT
+    await answer(db, run)
+    await execute_run(ctx, str(run.id))
+    await db.refresh(run)
 
 
 @pytest.fixture

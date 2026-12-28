@@ -12,14 +12,14 @@ from uuid import UUID
 import structlog
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
-from sqlalchemy import select, update
+from sqlalchemy import ColumnElement, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.db.models import Run, RunEvent
 
 log = structlog.get_logger()
 
-FINAL_EVENTS = {"completed", "failed"}
+FINAL_EVENTS = {"completed", "failed", "cancelled"}
 PING_SECONDS = 5
 
 
@@ -33,21 +33,29 @@ async def record_event(
     run_id: UUID,
     event_type: str,
     payload: dict[str, Any],
+    *conditions: ColumnElement[bool],
     **changes: Any,
-) -> None:
-    """Update the run and add an event in one transaction, so the two can never disagree."""
+) -> bool:
+    """Update the run and add an event in one transaction, so the two can never disagree.
+
+    If the run doesn't meet the conditions (any more), nothing changes and this returns False.
+    """
     seq = await db.scalar(
         update(Run)
-        .where(Run.id == run_id)
+        .where(Run.id == run_id, *conditions)
         .values(last_event_seq=Run.last_event_seq + 1, **changes)
         .returning(Run.last_event_seq)
     )
+    if seq is None:
+        await db.rollback()
+        return False
     db.add(RunEvent(run_id=run_id, seq=seq, type=event_type, payload=payload))
     await db.commit()
     try:
         await redis.publish(_channel(run_id), "new event")
     except RedisError:
         log.warning("event_not_announced", run_id=str(run_id))  # streams still find it, later
+    return True
 
 
 async def sse_stream(

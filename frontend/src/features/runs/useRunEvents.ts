@@ -3,10 +3,21 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 
+export type Question = { id: string; text: string; options: string[] }
+
 export type RunEvent = {
   seq: number
-  type: 'started' | 'resumed' | 'step_started' | 'step_completed' | 'completed' | 'failed'
-  payload: { step?: string; message?: string }
+  type:
+    | 'started'
+    | 'resumed'
+    | 'step_started'
+    | 'step_completed'
+    | 'awaiting_input'
+    | 'answered'
+    | 'completed'
+    | 'failed'
+    | 'cancelled'
+  payload: { step?: string; message?: string; questions?: Question[] }
   created_at: string
 }
 
@@ -33,7 +44,7 @@ export function useRunEvents(runId: string) {
         const event = JSON.parse(message.data) as RunEvent
         // After a reconnect the server may send events again. Keep each number once.
         setEvents((seen) => (event.seq > (seen.at(-1)?.seq ?? 0) ? [...seen, event] : seen))
-        if (event.type === 'completed' || event.type === 'failed') {
+        if (event.type === 'completed' || event.type === 'failed' || event.type === 'cancelled') {
           stop() // otherwise the browser would reconnect to a finished run
           void queryClient.invalidateQueries({ queryKey: ['runs'] })
         }

@@ -1,4 +1,4 @@
-.PHONY: up down logs migrate migration web test lint typecheck
+.PHONY: up down logs migrate migration web test e2e lint typecheck
 
 # Reads POSTGRES_PASSWORD. Exported below rather than written in commands, so it is never printed.
 -include .env
@@ -29,6 +29,9 @@ web:        ## Start the website at http://localhost:5173 (needs `make up` first
 test:       ## Needs `make up` first
 	cd backend && uv run pytest
 	cd frontend && npm test
+
+e2e:        ## Browser tests. Need `make up` first, and once: cd frontend && npx playwright install chromium
+	cd frontend && npm run e2e
 
 lint:
 	cd backend && uv run ruff check . && uv run ruff format --check .
