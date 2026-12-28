@@ -9,6 +9,8 @@
 |---|---|
 | 2026-12-19 | Architecture (C1) agreed as-is. |
 | 2026-12-19 | Primary LLM to start: **Groq free tier** (`LLM_PROVIDER=groq`). Embeddings: **Gemini free tier** (`gemini-embedding-001`, output dimensionality 768) behind `integrations/embeddings.py`. Ollama added later as fallback/bake-off candidate, run **natively on macOS** (Docker on macOS has no GPU access) and reached from containers at `http://host.docker.internal:11434`. Final defaults still decided by the M5 bake-off. |
+| 2026-12-25 | `arq` 0.28 requires `redis<6`, so redis-py stays on 5.x. Checkpoint tables are managed by LangGraph and ignored by Alembic. Real steps replace the pretend graph in M3. |
+| 2026-12-21 | Auth uses **server-side session cookies instead of JWT** ([ADR 0001](decisions/0001-session-cookies.md)). |
 | 2026-12-19 | Local Python 3.12 managed with **uv**; the backend itself runs in Docker. |
 
 ---
@@ -72,7 +74,7 @@ React SPA (Vite) ──REST /api/v1──▶ FastAPI "api" ──enqueue──�
 ```
 **Why arq:** it's asyncio-native, needs only Redis, and handles retries and job IDs. Celery isn't asyncio-native.
 
-**Backend libraries:** FastAPI, Uvicorn, Pydantic v2, pydantic-settings, SQLAlchemy 2.0 async + asyncpg, Alembic, pgvector, arq, redis-py (asyncio), httpx, tenacity, langgraph, langgraph-checkpoint-postgres, langchain-core, langchain-ollama, langchain-groq, langchain-google-genai, presidio-analyzer/anonymizer, pwdlib[argon2], PyJWT, structlog, rank-bm25 (eval baseline), pytest, pytest-asyncio, respx, ruff, mypy.
+**Backend libraries:** FastAPI, Uvicorn, Pydantic v2, pydantic-settings, SQLAlchemy 2.0 async + asyncpg, Alembic, pgvector, arq, redis-py (asyncio), httpx, tenacity, langgraph, langgraph-checkpoint-postgres, langchain-core, langchain-ollama, langchain-groq, langchain-google-genai, presidio-analyzer/anonymizer, pwdlib[argon2], structlog, rank-bm25 (eval baseline), pytest, pytest-asyncio, respx, ruff, mypy.
 
 **Frontend libraries:** React 18+, TypeScript, Vite, Tailwind, shadcn/ui, TanStack Query, React Router, zod, react-hook-form, sonner (toasts), lucide-react, Playwright (e2e).
 
@@ -90,7 +92,7 @@ trialmatch/
       integrations/{ctgov_client,llm_provider,embeddings,redaction}.py
       ai/{graph.py,state.py,nodes/*.py,subgraphs/evaluate_trial.py,prompts/*.md,rules/engine.py}
       workers/{settings.py,tasks.py,recovery.py}
-    alembic/  tests/{unit,integration}  evals/{trec_loader,metrics,run_eval}.py
+    migrations/  tests/{unit,integration}  evals/{trec_loader,metrics,run_eval}.py
     pyproject.toml  Dockerfile
   frontend/
     src/{pages,components,features/{runs,auth,patients,trials},hooks,lib/{api,sse,errors}}
@@ -103,6 +105,7 @@ trialmatch/
 | Table | Key columns |
 |---|---|
 | `users` | id, email (unique), password_hash, created_at |
+| `sessions` | id, user_id, token_hash (unique), created_at, expires_at |
 | `patients` | id, user_id, label, raw_text (redacted), profile_json, source (synthea/paste/form) |
 | `runs` | id (uuid = LangGraph thread_id), user_id, patient_id, status, current_step, progress_pct, interrupt_payload, result_json, error_code, error_message (user-safe), idempotency_key, heartbeat_at, created/updated/completed_at |
 | `run_events` | id, run_id, seq (monotonic per run), type, payload_json, created_at (unique on run_id+seq) |
@@ -116,11 +119,11 @@ LangGraph checkpoint tables are created by `AsyncPostgresSaver.setup()`.
 ### C4. API (all under `/api/v1`, JSON, one error envelope)
 | Method | Path | Notes |
 |---|---|---|
-| POST | /auth/register, /auth/login, /auth/refresh, /auth/logout; GET /auth/me | JWT access token (15 min) + refresh httpOnly cookie; a demo account seeded |
+| POST | /auth/register, /auth/login, /auth/logout; GET /auth/me | opaque session ID in an httpOnly cookie; a demo account seeded |
 | GET/POST | /patients, GET /patients/{id}, GET /patients/demo | Synthea demo patients listed |
 | POST | /runs | `Idempotency-Key` header, returns **202 {run_id}** |
 | GET | /runs, /runs/{id} | list plus snapshot (status, step, progress, partial results, interrupt questions) |
-| GET | /runs/{id}/events | **SSE**; honors `Last-Event-ID`; replays from `run_events` then tails Redis; heartbeat comments every 15 s |
+| GET | /runs/{id}/events | **SSE**; honors `Last-Event-ID`; replays from `run_events` then tails Redis; `ping` event every 5 s |
 | POST | /runs/{id}/resume | body = answers to interrupt questions, returns 202 |
 | POST | /runs/{id}/cancel | returns 202 |
 | GET | /trials/{nct_id} | trial plus parsed criteria |
@@ -185,10 +188,10 @@ LangGraph checkpoint tables are created by `AsyncPostgresSaver.setup()`.
 **Likely final setup:** Vercel (frontend) + one VPS (api + worker + Postgres + Redis), LLM via Groq/Gemini free tier, Cloudflare DNS/WAF in front. Re-verify prices at decision time.
 
 ### C9. Security
-- **Auth:** argon2 password hashing, JWT access token (15 min) + rotating refresh token in an httpOnly, Secure, SameSite=Lax cookie, and a one-click seeded demo user.
+- **Auth:** argon2 password hashing, random session ID in an httpOnly, Secure, SameSite=Lax cookie (only its hash is stored), an `Origin` check on state-changing requests (CSRF), and a one-click seeded demo user.
 - **Authorization:** every query is filtered by `user_id`, and other users' resources return 404.
 - **Validation:** Pydantic models with max lengths (patient text ≤ 20k chars, ≤ 5 answers, enums); zod on the frontend.
-- **Rate limiting:** Redis sliding window per IP and per user (global 60/min; `POST /runs` 5/min; auth 10/min), max 2 concurrent runs per user; 429 with `Retry-After`.
+- **Rate limiting:** Redis fixed window per IP and per user (global 60/min; `POST /runs` 5/min; auth 10/min), max 2 concurrent runs per user; 429 with `Retry-After`.
 - **Secrets:** `pydantic-settings` reads env vars, `.env` is git-ignored, `.env.example` documents every variable, secrets are never logged.
 - **Errors:** global handlers for `HTTPException`, `RequestValidationError`, domain `AppError(code, http_status, user_message)` and a catch-all returning `INTERNAL_ERROR` with no details; structlog JSON logs with request_id (shown to the user for support); httpx timeouts (connect 5 s, read 30 s) and tenacity retries with jitter; LLM fallback provider, else `LLM_UNAVAILABLE`.
 - **Other:** CORS allow-list, security headers, Presidio redaction before any LLM call, `audit_events` for every decision, "Research tool, not medical advice" banner.
@@ -200,7 +203,7 @@ LangGraph checkpoint tables are created by `AsyncPostgresSaver.setup()`.
 
 **States:** skeletons, empty states, toasts, inline retry, error boundary, offline/reconnecting banner, friendly copy for every error code. Responsive and accessible.
 
-**Hooks:** `useRun(id)` (TanStack Query snapshot) and `useRunEvents(id)` (EventSource with auto-reconnect merging into the query cache). The API client attaches the access token, refreshes on 401 once, and maps the error envelope.
+**Hooks:** `useRun(id)` (TanStack Query snapshot) and `useRunEvents(id)` (EventSource with auto-reconnect merging into the query cache). The API client sends the session cookie, redirects to login on 401, and maps the error envelope.
 
 ### C11. Data and evals
 - **Synthea:** ~20 synthetic patients (oncology-heavy) converted to short notes + profiles in `data/synthea/`; hand-written "Maria".
@@ -223,7 +226,7 @@ LangGraph checkpoint tables are created by `AsyncPostgresSaver.setup()`.
 5. **M4 UI polish:** all pages and states, evidence highlighting, export.
 6. **M5 Evals and model bake-off:** TREC harness, baselines, model comparison, ADR.
 7. **M6 Hardening:** rate limits, security tests, load sanity check, README and GIF.
-8. **M7 Hosting:** re-verify prices, deploy, domain and Cloudflare.
+8. **M7 Hosting:** re-verify prices, deploy, domain and Cloudflare. Behind a proxy, configure Uvicorn's trusted proxy headers so rate limits see real client IPs.
 
 ## PART E: Verification checklist
 - `make up`, `make test`, `make lint`, `make typecheck`, `make eval-smoke` pass; CI green.
@@ -253,7 +256,7 @@ The problem (A3); the pieces of a real app (frontend, API, database, worker, que
 | **M7** | Deployment; DNS and HTTPS; host tradeoffs; monitoring; README and demo GIF |
 
 ### F4. Glossary (define on first use)
-API, endpoint, JSON, HTTP status code, async/await, queue, worker, Redis, Postgres, ORM, migration, Docker image/container, compose, env var, JWT, hashing, CORS, rate limit, SSE, idempotency, LLM, prompt, token, embedding, vector DB, RAG, agent, LangGraph state/node/edge, checkpoint, interrupt, map-reduce, hallucination, eval, baseline, NDCG, PII, CI/CD, ADR.
+API, endpoint, JSON, HTTP status code, async/await, queue, worker, Redis, Postgres, ORM, migration, Docker image/container, compose, env var, session, cookie, CSRF, JWT, hashing, CORS, rate limit, SSE, idempotency, LLM, prompt, token, embedding, vector DB, RAG, agent, LangGraph state/node/edge, checkpoint, interrupt, map-reduce, hallucination, eval, baseline, NDCG, PII, CI/CD, ADR.
 
 ### F5. Interview prep
 2–3 Q&As per milestone in `LEARNING_NOTES.md`; at the end a 60-second pitch, a 5-minute architecture walkthrough, 3 resume bullets with real eval numbers, and a LinkedIn post draft.
