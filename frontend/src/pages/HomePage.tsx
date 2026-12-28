@@ -1,35 +1,44 @@
-import { Button } from '../components/Button'
-import { Logo } from '../components/Logo'
-import { useLogout, useUser } from '../features/auth/useAuth'
+import { ChevronRight } from 'lucide-react'
+import { Link } from 'react-router'
+import { Alert } from '../components/Alert'
+import { StartRunButton } from '../features/runs/StartRunButton'
+import { StatusBadge } from '../features/runs/StatusBadge'
+import { useRuns } from '../features/runs/useRuns'
+
+const formatTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
 export function HomePage() {
-  const { data: user } = useUser()
-  const logout = useLogout()
+  const { data: runs, error } = useRuns()
 
   return (
     <>
-      <header className="border-b border-line bg-white">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-6 py-3">
-          <Logo />
-          <div className="flex min-w-0 items-center gap-4">
-            <span className="hidden truncate text-muted sm:block">{user?.email}</span>
-            <Button variant="quiet" className="shrink-0" disabled={logout.isPending} onClick={() => logout.mutate()}>
-              Log out
-            </Button>
-          </div>
-        </div>
-      </header>
-      <main className="mx-auto max-w-5xl px-6 py-12">
-        {logout.error && (
-          <p role="alert" className="mb-6 rounded-lg bg-red-50 px-3 py-2.5 text-danger">
-            You’re still logged in. {logout.error.message}
-          </p>
+      <h1 className="text-3xl font-bold tracking-tight">Your trial searches</h1>
+      <p className="mt-2 mb-6 max-w-prose text-muted">
+        Test runs go through three timed steps. They don’t search real trials yet.
+      </p>
+      <StartRunButton />
+
+      <div className="mt-10">
+        {error && <Alert>{error.message}</Alert>}
+        {!runs && !error && <p role="status" className="text-muted">Loading…</p>}
+        {runs?.length === 0 && <p className="text-muted">No runs yet. Start one to see it here.</p>}
+        {runs && runs.length > 0 && (
+          <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-white">
+            {runs.map((run) => (
+              <li key={run.id}>
+                <Link
+                  to={`/runs/${run.id}`}
+                  className="flex items-center gap-4 px-4 py-3.5 -outline-offset-2 outline-brand hover:bg-mist"
+                >
+                  <span className="grow text-sm font-medium sm:text-base">{formatTime.format(new Date(run.created_at))}</span>
+                  <StatusBadge status={run.status} />
+                  <ChevronRight className="size-5 text-muted" aria-hidden />
+                </Link>
+              </li>
+            ))}
+          </ul>
         )}
-        <h1 className="text-3xl font-bold tracking-tight">Your trial searches</h1>
-        <p className="mt-3 text-muted">
-          No searches yet. Matching a patient to trials is the next part we’re building.
-        </p>
-      </main>
+      </div>
     </>
   )
 }

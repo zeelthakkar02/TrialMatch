@@ -4,20 +4,26 @@ import asyncio
 import os
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from alembic import command
 from alembic.config import Config
+from arq import ArqRedis
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from redis import Redis
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from app.ai.graph import build_graph
 from app.core.config import Settings
+from app.db.models import Run, User
 from app.main import create_app
+from app.workers.settings import checkpoint_pool
 
 TEST_DATABASE = "trialmatch_test"
 TEST_REDIS_URL = "redis://127.0.0.1:6389/15"  # database 15, separate from the app's 0
@@ -81,3 +87,38 @@ def app(alembic_config: Config) -> Iterator[FastAPI]:
 def client(app: FastAPI) -> Iterator[TestClient]:
     with TestClient(app) as client:
         yield client
+
+
+def register(client: TestClient, email: str) -> None:
+    body = {"email": email, "password": "correct horse battery"}
+    assert client.post("/api/v1/auth/register", json=body).status_code == 201
+
+
+def start_run(client: TestClient, key: str) -> str:
+    response = client.post("/api/v1/runs", headers={"Idempotency-Key": key})
+    assert response.status_code == 202
+    assert response.json()["status"] == "queued"
+    run_id: str = response.json()["id"]
+    return run_id
+
+
+@pytest.fixture
+async def ctx(alembic_config: Config, db: AsyncSession) -> AsyncIterator[dict[str, Any]]:
+    """What the worker gives each job, with instant steps and real saved checkpoints."""
+    async with checkpoint_pool(alembic_config.attributes["database_url"]) as pool:
+        checkpointer = AsyncPostgresSaver(pool)
+        await checkpointer.setup()
+        async with ArqRedis.from_url(TEST_REDIS_URL) as redis:
+            graph = build_graph(checkpointer, step_seconds=0)
+            yield {"engine": db.bind, "redis": redis, "graph": graph}
+
+
+@pytest.fixture
+async def run(db: AsyncSession) -> Run:
+    user = User(email="maria@example.com", password_hash="hash")
+    db.add(user)
+    await db.flush()
+    run = Run(user_id=user.id, idempotency_key="click-1")
+    db.add(run)
+    await db.commit()
+    return run

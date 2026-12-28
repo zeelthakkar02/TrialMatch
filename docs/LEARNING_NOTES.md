@@ -261,3 +261,58 @@ A: The job is still in Redis, so a worker picks it up again. It loads the last c
 
 **Q: Why commit the run before adding the job to the queue?**
 A: The worker could take the job before the row is visible to it, find nothing and skip it.
+
+---
+
+## M1, part 5: Live progress (2026-12-25)
+
+### How an event reaches the page
+```mermaid
+sequenceDiagram
+    participant W as Worker
+    participant P as Postgres
+    participant R as Redis pub/sub
+    participant A as API
+    participant B as Browser
+    B->>A: GET /runs/{id}/events (stays open)
+    A->>R: SUBSCRIBE run:{id}
+    A->>P: SELECT events with seq > 0
+    A-->>B: id: 1, id: 2
+    W->>P: INSERT event 3
+    W->>R: PUBLISH run:{id}
+    R-->>A: wake up
+    A->>P: SELECT events with seq > 2
+    A-->>B: id: 3
+```
+- **Postgres holds the events, Redis only announces them.** If an announcement is lost, the next check (every 5 s) still finds the event.
+- **Subscribe first, then read.** In the other order, an event recorded between the two would be missed.
+- **The API gives its database connection back before streaming.** Otherwise every open page would hold one until the run ended, and the pool would run out.
+
+### Three ways a connection breaks
+| What happens | How the page notices | What it does |
+|---|---|---|
+| Page refresh | New page load | Opens a stream from event 1 and rebuilds the page |
+| Connection drops | `onerror`, state CONNECTING | The browser reconnects by itself and sends `Last-Event-ID` |
+| API replies with an error | `onerror`, state CLOSED | We open a new stream after 3 s and skip events we already have |
+| Connection dies silently | No event or ping for 12 s | We close it and open a new one |
+
+The silent case was a real bug, found by stopping the API during a run. The run finished, but the page stayed at 0% because nobody told the browser that the connection was dead. The server now sends a `ping` every 5 s.
+
+### SSE, polling or WebSockets
+| | Direction | Reconnects by itself | Good for |
+|---|---|---|---|
+| Polling | Browser asks repeatedly | Not needed | Simple status, small delay is fine (our run list) |
+| **SSE** | Server → browser | Yes, with `Last-Event-ID` | Progress, notifications (our run page) |
+| WebSocket | Both ways | No, you write it | Chat, games, shared editing |
+
+### Glossary
+- **SSE (Server-Sent Events)**: an HTTP response that stays open while the server writes events into it.
+- **EventSource**: the browser's built-in SSE client.
+- **Pub/sub**: a publisher sends a message to a channel, and everyone subscribed at that moment gets it. Nothing is stored.
+
+### Interview Q&A
+**Q: The user refreshes during a run. What happens?**
+A: The run isn't affected, because it lives in the worker. The run ID is in the URL, so the page opens the stream again, receives all saved events, rebuilds its state and continues live.
+
+**Q: Why not send the events through Redis only?**
+A: Pub/sub doesn't store messages. A page that connects late or drops for a moment would lose events for good.

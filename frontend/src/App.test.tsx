@@ -16,7 +16,7 @@ const fetchMock = vi.fn(async (url: string, _options?: RequestInit) => {
 })
 
 beforeEach(() => {
-  replies = { me: loggedOut }
+  replies = { me: loggedOut, '/api/v1/runs': { status: 200, body: [] } }
   fetchMock.mockClear()
   vi.stubGlobal('fetch', fetchMock)
 })
@@ -69,7 +69,8 @@ test('a short password is caught before anything is sent', async () => {
 })
 
 test('logging out returns to the login page', async () => {
-  replies = { me: { status: 200, body: maria }, logout: { status: 204 } }
+  replies.me = { status: 200, body: maria }
+  replies.logout = { status: 204 }
   const user = open('/')
   await user.click(await screen.findByRole('button', { name: 'Log out' }))
   await screen.findByRole('heading', { name: 'Log in' })

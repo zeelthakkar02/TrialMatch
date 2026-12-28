@@ -2,16 +2,17 @@
 
 from collections.abc import Sequence
 from http import HTTPStatus
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, Depends, Header, Request, Response
+from fastapi.responses import StreamingResponse
 
 from app.core.deps import CurrentUser, Db
 from app.core.rate_limit import rate_limit
-from app.db.models import Run
+from app.db.models import Run, RunStatus
 from app.schemas.run import RunResponse
-from app.services import run_service
+from app.services import event_service, run_service
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
@@ -40,3 +41,29 @@ async def list_runs(user: CurrentUser, db: Db) -> Sequence[Run]:
 @router.get("/{run_id}", response_model=RunResponse)
 async def get_run(run_id: UUID, user: CurrentUser, db: Db) -> Run:
     return await run_service.get_run(db, user.id, run_id)
+
+
+@router.get("/{run_id}/events", response_class=StreamingResponse)
+async def stream_events(
+    run_id: UUID,
+    request: Request,
+    user: CurrentUser,
+    db: Db,
+    last_event_id: Annotated[int, Header(ge=0)] = 0,
+) -> Any:
+    """Live progress (Server-Sent Events). Sends events after Last-Event-ID, then new ones."""
+    run = await run_service.get_run(db, user.id, run_id)
+    if (
+        run.status in (RunStatus.COMPLETED, RunStatus.FAILED)
+        and run.last_event_seq <= last_event_id
+    ):
+        return Response(status_code=HTTPStatus.NO_CONTENT)  # tells the browser to stop reconnecting
+
+    # Give the database connection back now. This response may stay open for minutes.
+    await db.close()
+    state = request.app.state
+    return StreamingResponse(
+        event_service.sse_stream(state.engine, state.redis, run_id, last_event_id),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},  # no proxy buffering
+    )

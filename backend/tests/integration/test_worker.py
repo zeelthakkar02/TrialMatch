@@ -1,41 +1,17 @@
 import asyncio
-from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from alembic.config import Config
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.graph import STEPS, build_graph, run_config
-from app.db.models import Run, RunEvent, RunStatus, User
-from app.workers.settings import checkpoint_pool
+from app.ai.graph import STEPS, run_config
+from app.db.models import Run, RunEvent, RunStatus
 from app.workers.tasks import execute_run
 
 pytestmark = pytest.mark.anyio
-
-
-@pytest.fixture
-async def ctx(alembic_config: Config, db: AsyncSession) -> AsyncIterator[dict[str, Any]]:
-    """What the worker gives each job, with instant steps and real saved checkpoints."""
-    async with checkpoint_pool(alembic_config.attributes["database_url"]) as pool:
-        checkpointer = AsyncPostgresSaver(pool)
-        await checkpointer.setup()
-        yield {"engine": db.bind, "graph": build_graph(checkpointer, step_seconds=0)}
-
-
-@pytest.fixture
-async def run(db: AsyncSession) -> Run:
-    user = User(email="maria@example.com", password_hash="hash")
-    db.add(user)
-    await db.flush()
-    run = Run(user_id=user.id, idempotency_key="click-1")
-    db.add(run)
-    await db.commit()
-    return run
 
 
 async def _events(db: AsyncSession, run: Run) -> list[tuple[int, str, str | None]]:

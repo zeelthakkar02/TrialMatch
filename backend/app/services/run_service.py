@@ -1,17 +1,16 @@
-"""Creating runs, reading them, and recording their progress."""
+"""Creating runs and reading them."""
 
 from collections.abc import Sequence
 from http import HTTPStatus
-from typing import Any
 from uuid import UUID
 
 from arq import ArqRedis
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
-from app.db.models import Run, RunEvent, RunStatus
+from app.db.models import Run, RunStatus
 
 
 async def start_run(db: AsyncSession, queue: ArqRedis, user_id: UUID, idempotency_key: str) -> Run:
@@ -47,17 +46,3 @@ async def get_run(db: AsyncSession, user_id: UUID, run_id: UUID) -> Run:
         # Same answer for "doesn't exist" and "belongs to someone else".
         raise AppError("NOT_FOUND", HTTPStatus.NOT_FOUND, "We couldn't find that run.")
     return run
-
-
-async def record_event(
-    db: AsyncSession, run_id: UUID, event_type: str, payload: dict[str, Any], **changes: Any
-) -> None:
-    """Update the run and add an event in one transaction, so the two can never disagree."""
-    seq = await db.scalar(
-        update(Run)
-        .where(Run.id == run_id)
-        .values(last_event_seq=Run.last_event_seq + 1, **changes)
-        .returning(Run.last_event_seq)
-    )
-    db.add(RunEvent(run_id=run_id, seq=seq, type=event_type, payload=payload))
-    await db.commit()

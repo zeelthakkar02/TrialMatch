@@ -11,14 +11,18 @@ export class ApiError extends Error {
   }
 }
 
+type Options = { method?: string; body?: unknown; headers?: Record<string, string> }
 type ErrorBody = { error?: { code?: string; message?: string } }
 
-export async function api<T>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
+export async function api<T>(path: string, options: Options = {}): Promise<T> {
   let response: Response
   try {
     response = await fetch(`/api/v1${path}`, {
       method: options.method ?? 'GET',
-      headers: options.body ? { 'Content-Type': 'application/json' } : undefined,
+      headers: {
+        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+        ...options.headers,
+      },
       body: options.body ? JSON.stringify(options.body) : undefined,
     })
   } catch {

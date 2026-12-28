@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, Navigate, useLocation } from 'react-router'
 import { z } from 'zod'
+import { Alert } from '../../components/Alert'
 import { Button } from '../../components/Button'
 import { Logo } from '../../components/Logo'
 import { TextField } from '../../components/TextField'
@@ -88,11 +89,7 @@ export function AuthPage({ mode }: { mode: keyof typeof pages }) {
               }
               {...register('password')}
             />
-            {signIn.error && (
-              <p role="alert" className="rounded-lg bg-red-50 px-3 py-2.5 text-danger">
-                {signIn.error.message}
-              </p>
-            )}
+            {signIn.error && <Alert>{signIn.error.message}</Alert>}
             <Button type="submit" className="w-full" disabled={signIn.isPending}>
               {signIn.isPending ? page.submitting : page.submit}
             </Button>

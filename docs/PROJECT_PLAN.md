@@ -123,7 +123,7 @@ LangGraph checkpoint tables are created by `AsyncPostgresSaver.setup()`.
 | GET/POST | /patients, GET /patients/{id}, GET /patients/demo | Synthea demo patients listed |
 | POST | /runs | `Idempotency-Key` header, returns **202 {run_id}** |
 | GET | /runs, /runs/{id} | list plus snapshot (status, step, progress, partial results, interrupt questions) |
-| GET | /runs/{id}/events | **SSE**; honors `Last-Event-ID`; replays from `run_events` then tails Redis; heartbeat comments every 15 s |
+| GET | /runs/{id}/events | **SSE**; honors `Last-Event-ID`; replays from `run_events` then tails Redis; `ping` event every 5 s |
 | POST | /runs/{id}/resume | body = answers to interrupt questions, returns 202 |
 | POST | /runs/{id}/cancel | returns 202 |
 | GET | /trials/{nct_id} | trial plus parsed criteria |
