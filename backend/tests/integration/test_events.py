@@ -1,6 +1,7 @@
 import asyncio
 import json
 from typing import Any
+from uuid import UUID
 
 import pytest
 from arq import ArqRedis
@@ -10,8 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Run, RunStatus
 from app.services.event_service import record_event, sse_stream
-from app.workers.tasks import execute_run
-from tests.integration.conftest import register, start_run
+from tests.integration.conftest import execute_to_the_end, register, start_run
 
 pytestmark = pytest.mark.anyio
 
@@ -22,6 +22,7 @@ def _seqs(text: str) -> list[int]:
 
 async def test_a_waiting_browser_gets_events_as_they_happen(
     ctx: dict[str, Any],
+    db: AsyncSession,
     run: Run,
 ) -> None:
     received: list[str] = []
@@ -34,9 +35,9 @@ async def test_a_waiting_browser_gets_events_as_they_happen(
         listening = asyncio.create_task(browser())
         await asyncio.sleep(0.2)
         assert _seqs("".join(received)) == []  # nothing has happened yet
-        await execute_run(ctx, str(run.id))
+        await execute_to_the_end(ctx, db, run)
         await listening  # the stream ends by itself when the run does
-    assert _seqs("".join(received)) == [1, 2, 3, 4, 5, 6, 7, 8]
+    assert _seqs("".join(received)) == list(range(1, 14))
 
 
 async def test_reconnecting_sends_only_what_was_missed(
@@ -46,14 +47,15 @@ async def test_reconnecting_sends_only_what_was_missed(
 ) -> None:
     register(client, "maria@example.com")
     run_id = start_run(client, "click-1")
-    await execute_run(ctx, run_id)
+    run = await db.get_one(Run, UUID(run_id))
+    await execute_to_the_end(ctx, db, run)
     url = f"/api/v1/runs/{run_id}/events"
 
     everything = client.get(url)
     assert everything.headers["content-type"].startswith("text/event-stream")
-    assert _seqs(everything.text) == [1, 2, 3, 4, 5, 6, 7, 8]
-    assert _seqs(client.get(url, headers={"Last-Event-ID": "5"}).text) == [6, 7, 8]
-    assert client.get(url, headers={"Last-Event-ID": "8"}).status_code == 204
+    assert _seqs(everything.text) == list(range(1, 14))
+    assert _seqs(client.get(url, headers={"Last-Event-ID": "10"}).text) == [11, 12, 13]
+    assert client.get(url, headers={"Last-Event-ID": "13"}).status_code == 204
 
     register(client, "john@example.com")  # this browser is now John
     assert client.get(url).status_code == 404

@@ -10,8 +10,8 @@ from fastapi.responses import StreamingResponse
 
 from app.core.deps import CurrentUser, Db
 from app.core.rate_limit import rate_limit
-from app.db.models import Run, RunStatus
-from app.schemas.run import RunResponse
+from app.db.models import FINISHED, Run
+from app.schemas.run import ResumeRequest, RunResponse
 from app.services import event_service, run_service
 
 router = APIRouter(prefix="/runs", tags=["runs"])
@@ -43,6 +43,19 @@ async def get_run(run_id: UUID, user: CurrentUser, db: Db) -> Run:
     return await run_service.get_run(db, user.id, run_id)
 
 
+@router.post("/{run_id}/resume", status_code=HTTPStatus.ACCEPTED, response_model=RunResponse)
+async def resume_run(
+    run_id: UUID, body: ResumeRequest, request: Request, user: CurrentUser, db: Db
+) -> Run:
+    """Answer the questions of a paused run, so it can continue."""
+    return await run_service.resume_run(db, request.app.state.redis, user.id, run_id, body.answers)
+
+
+@router.post("/{run_id}/cancel", status_code=HTTPStatus.ACCEPTED, response_model=RunResponse)
+async def cancel_run(run_id: UUID, request: Request, user: CurrentUser, db: Db) -> Run:
+    return await run_service.cancel_run(db, request.app.state.redis, user.id, run_id)
+
+
 @router.get("/{run_id}/events", response_class=StreamingResponse)
 async def stream_events(
     run_id: UUID,
@@ -53,10 +66,7 @@ async def stream_events(
 ) -> Any:
     """Live progress (Server-Sent Events). Sends events after Last-Event-ID, then new ones."""
     run = await run_service.get_run(db, user.id, run_id)
-    if (
-        run.status in (RunStatus.COMPLETED, RunStatus.FAILED)
-        and run.last_event_seq <= last_event_id
-    ):
+    if run.status in FINISHED and run.last_event_seq <= last_event_id:
         return Response(status_code=HTTPStatus.NO_CONTENT)  # tells the browser to stop reconnecting
 
     # Give the database connection back now. This response may stay open for minutes.

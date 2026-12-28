@@ -14,7 +14,7 @@ export function HomePage() {
     <>
       <h1 className="text-3xl font-bold tracking-tight">Your trial searches</h1>
       <p className="mt-2 mb-6 max-w-prose text-muted">
-        Test runs go through three timed steps. They don’t search real trials yet.
+        Test runs go through timed steps and ask you one question. They don’t search real trials yet.
       </p>
       <StartRunButton />
 

@@ -10,5 +10,5 @@ export default defineConfig({
     // The browser sees one website, so the login cookie works without CORS.
     proxy: { '/api': 'http://127.0.0.1:8010' },
   },
-  test: { environment: 'jsdom' },
+  test: { environment: 'jsdom', include: ['src/**/*.test.tsx'] },
 })

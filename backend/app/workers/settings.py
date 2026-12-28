@@ -2,6 +2,7 @@
 
 from typing import Any
 
+from arq import cron
 from arq.connections import RedisSettings
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg.rows import dict_row
@@ -12,7 +13,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from app.ai.graph import build_graph
 from app.core.config import get_settings
 from app.core.logging import configure_logging
-from app.workers.tasks import RUN_TIMEOUT_SECONDS, execute_run
+from app.workers.tasks import RUN_TIMEOUT_SECONDS, execute_run, recover_runs
 
 
 def checkpoint_pool(database_url: str) -> AsyncConnectionPool[Any]:
@@ -43,6 +44,7 @@ async def shutdown(ctx: dict[str, Any]) -> None:
 
 class WorkerSettings:
     functions = [execute_run]
+    cron_jobs = [cron(recover_runs, second={0, 15, 30, 45})]
     on_startup = startup
     on_shutdown = shutdown
     redis_settings = RedisSettings.from_dsn(str(get_settings().redis_url))

@@ -1,11 +1,13 @@
-import { ArrowLeft, Check, Circle, LoaderCircle, X } from 'lucide-react'
+import { ArrowLeft, Check, Circle, LoaderCircle, Pause, X } from 'lucide-react'
 import { Link, useParams } from 'react-router'
 import { Alert } from '../components/Alert'
+import { Button } from '../components/Button'
 import { getProgress, type StepState } from '../features/runs/progress'
+import { QuestionForm } from '../features/runs/QuestionForm'
 import { StartRunButton } from '../features/runs/StartRunButton'
 import { StatusBadge } from '../features/runs/StatusBadge'
 import { useRunEvents } from '../features/runs/useRunEvents'
-import { useRun } from '../features/runs/useRuns'
+import { isFinished, useCancelRun, useRun } from '../features/runs/useRuns'
 
 export function RunPage() {
   const { runId = '' } = useParams()
@@ -27,13 +29,15 @@ export function RunPage() {
 const icons: Record<StepState, { Icon: typeof Check; label: string; style: string }> = {
   waiting: { Icon: Circle, label: 'Not started', style: 'text-field' },
   running: { Icon: LoaderCircle, label: 'In progress', style: 'text-brand motion-safe:animate-spin' },
+  paused: { Icon: Pause, label: 'Waiting for your answer', style: 'text-amber-700' },
   done: { Icon: Check, label: 'Done', style: 'rounded-full bg-brand p-1 text-white' },
   stopped: { Icon: X, label: 'Stopped', style: 'rounded-full bg-danger p-1 text-white' },
 }
 
 function LiveRun({ runId }: { runId: string }) {
   const { events, reconnecting } = useRunEvents(runId)
-  const { status, percent, steps } = getProgress(events)
+  const { status, percent, steps, questions } = getProgress(events)
+  const cancel = useCancelRun(runId)
   const failure = events.find((event) => event.type === 'failed')
 
   return (
@@ -43,14 +47,22 @@ function LiveRun({ runId }: { runId: string }) {
         <span role="status">
           <StatusBadge status={status} />
         </span>
+        {!isFinished(status) && (
+          <Button variant="quiet" className="ml-auto" disabled={cancel.isPending} onClick={() => cancel.mutate()}>
+            {cancel.isPending ? 'Cancelling…' : 'Cancel run'}
+          </Button>
+        )}
       </div>
 
+      {cancel.error && !isFinished(status) && <Alert className="mt-6">{cancel.error.message}</Alert>}
       {reconnecting && (
         <p role="status" className="mt-6 rounded-lg bg-amber-100 px-3 py-2.5 text-amber-950">
           Connection lost. Reconnecting… The run continues without this page.
         </p>
       )}
       {failure && <Alert className="mt-6">{failure.payload.message}</Alert>}
+
+      {questions.length > 0 && <QuestionForm runId={runId} questions={questions} />}
 
       <div className="mt-6 flex items-center gap-4">
         <div
@@ -81,7 +93,7 @@ function LiveRun({ runId }: { runId: string }) {
         })}
       </ol>
 
-      {(status === 'completed' || status === 'failed') && (
+      {isFinished(status) && (
         <div className="mt-6">
           <StartRunButton />
         </div>
