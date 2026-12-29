@@ -6,6 +6,7 @@ async function startRun(page: Page): Promise<string> {
   await page.getByLabel('Email').fill(`e2e-${randomUUID()}@example.com`)
   await page.getByLabel('Password', { exact: true }).fill('correct horse battery')
   await page.getByRole('button', { name: 'Create account' }).click()
+  await page.getByRole('link', { name: 'Test runs' }).click()
   await page.getByRole('button', { name: 'Start a test run' }).click()
   await page.waitForURL(/\/runs\/.+/)
   return page.url()
@@ -36,7 +37,7 @@ test('refreshing or reopening the page continues the same run', async ({ page, c
   expect(count('"type": "started"')).toBe(1)
   expect(count('"type": "step_started", "payload": {"step": "read_note"}')).toBe(1)
   expect(count('"type": "step_started", "payload": {"step": "find_trials"}')).toBe(1)
-  await reopened.goto('/')
+  await reopened.goto('/runs')
   await expect(reopened.getByRole('listitem')).toHaveCount(1)
 })
 

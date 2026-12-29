@@ -15,8 +15,8 @@ export function RunPage() {
 
   return (
     <>
-      <Link to="/" className="inline-flex items-center gap-1.5 font-medium text-brand hover:underline">
-        <ArrowLeft className="size-4" aria-hidden /> All searches
+      <Link to="/runs" className="inline-flex items-center gap-1.5 font-medium text-brand hover:underline">
+        <ArrowLeft className="size-4" aria-hidden /> All test runs
       </Link>
       <div className="mt-6">
         {/* Connect only once we know this run exists and is ours. */}

@@ -16,7 +16,7 @@ const fetchMock = vi.fn(async (url: string, _options?: RequestInit) => {
 })
 
 beforeEach(() => {
-  replies = { me: loggedOut, '/api/v1/runs': { status: 200, body: [] } }
+  replies = { me: loggedOut, '/api/v1/trials/cities': { status: 200, body: [] } }
   fetchMock.mockClear()
   vi.stubGlobal('fetch', fetchMock)
 })
@@ -40,12 +40,12 @@ async function submit(user: ReturnType<typeof open>, button: string, password: s
   await user.click(screen.getByRole('button', { name: button }))
 }
 
-test('a stranger is sent to login, and logging in opens the home page', async () => {
+test('a stranger is sent to login, and logging in opens the search page', async () => {
   replies.login = { status: 200, body: maria }
   const user = open('/')
   await submit(user, 'Log in', 'correct horse battery')
 
-  await screen.findByRole('heading', { name: 'Your trial searches' })
+  await screen.findByRole('heading', { name: 'Find a clinical trial' })
   const [, options] = fetchMock.mock.calls.find(([url]) => url.endsWith('/login'))!
   expect(JSON.parse(options!.body as string)).toEqual({
     email: maria.email,
@@ -82,5 +82,5 @@ test('a broken API shows an error with a retry, not the login page', async () =>
   await screen.findByRole('alert')
   replies.me = { status: 200, body: maria }
   await user.click(screen.getByRole('button', { name: 'Try again' }))
-  await screen.findByRole('heading', { name: 'Your trial searches' })
+  await screen.findByRole('heading', { name: 'Find a clinical trial' })
 })

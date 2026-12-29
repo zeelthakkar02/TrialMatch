@@ -8,7 +8,7 @@ Every clinical trial has 10–40 rules about who can join, and doctors don't hav
 
 ## Status
 
-In development. The base works, but **runs don't search or match real trials yet**: they go through timed placeholder steps and one example question.
+In development. The base works, and you can search real recruiting trials. **Checking a patient against each trial's rules isn't built yet**: test runs go through timed placeholder steps and one example question.
 
 | Part | State |
 |---|---|
@@ -16,7 +16,7 @@ In development. The base works, but **runs don't search or match real trials yet
 | Background runs that survive a crashed worker | Working |
 | Live progress that survives a page refresh | Working |
 | Pausing a run to ask a question, and cancelling it | Working |
-| Searching ClinicalTrials.gov | Planned |
+| Searching recruiting trials on ClinicalTrials.gov by condition, age, sex and distance | Working |
 | Reading patient notes and checking trial rules | Planned |
 | Measuring accuracy | Planned |
 
@@ -37,6 +37,7 @@ flowchart LR
 - **Crashes don't lose work.** LangGraph saves a checkpoint after each step. A worker shows it is alive every 10 seconds. After 60 seconds of silence another worker takes the run over and continues from the checkpoint. A run that can't get past a step in 5 attempts is marked as failed.
 - **Only one worker can change a run.** Each attempt holds a lease in Postgres. A worker that lost it, because the run was cancelled or taken over, can't write to the run any more.
 - **A paused run costs nothing.** While it waits for an answer, no worker holds it.
+- **Searches stay private and fast.** What a patient searches for is never put in our addresses or logs. Answers from ClinicalTrials.gov are kept for 10 minutes, because all users share its request limit.
 - **Login uses session cookies, not JWT.** [Here is why](docs/decisions/0001-session-cookies.md).
 
 ## Run it
@@ -83,6 +84,7 @@ make e2e
 |---|---|
 | `backend/app/api` | Routes |
 | `backend/app/services` | The rules behind the routes |
+| `backend/app/integrations` | Outside services, such as ClinicalTrials.gov |
 | `backend/app/workers` | Background jobs |
 | `backend/app/ai` | The LangGraph workflow |
 | `frontend/src` | The website |

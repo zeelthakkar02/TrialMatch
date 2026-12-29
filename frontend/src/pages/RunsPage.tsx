@@ -7,14 +7,14 @@ import { useRuns } from '../features/runs/useRuns'
 
 const formatTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
-export function HomePage() {
+export function RunsPage() {
   const { data: runs, error } = useRuns()
 
   return (
     <>
-      <h1 className="text-3xl font-bold tracking-tight">Your trial searches</h1>
+      <h1 className="text-3xl font-bold tracking-tight">Test runs</h1>
       <p className="mt-2 mb-6 max-w-prose text-muted">
-        Test runs go through timed steps and ask you one question. They don’t search real trials yet.
+        Test runs go through timed steps and ask you one question. They will become the step that checks a patient against each trial.
       </p>
       <StartRunButton />
 

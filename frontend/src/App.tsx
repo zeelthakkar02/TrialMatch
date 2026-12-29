@@ -2,8 +2,9 @@ import { Navigate, Route, Routes } from 'react-router'
 import { AppLayout } from './components/AppLayout'
 import { AuthPage } from './features/auth/AuthPage'
 import { RequireUser } from './features/auth/RequireUser'
-import { HomePage } from './pages/HomePage'
 import { RunPage } from './pages/RunPage'
+import { RunsPage } from './pages/RunsPage'
+import { SearchPage } from './pages/SearchPage'
 
 export function App() {
   return (
@@ -13,7 +14,8 @@ export function App() {
       <Route path="/register" element={<AuthPage key="register" mode="register" />} />
       <Route element={<RequireUser />}>
         <Route element={<AppLayout />}>
-          <Route path="/" element={<HomePage />} />
+          <Route path="/" element={<SearchPage />} />
+          <Route path="/runs" element={<RunsPage />} />
           <Route path="/runs/:runId" element={<RunPage />} />
         </Route>
       </Route>

@@ -32,6 +32,7 @@ services:
     environment:
       ENVIRONMENT: ${ENVIRONMENT:-local}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      WATCHFILES_FORCE_POLLING: "true" # Docker on a Mac may not report changed files
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:5173}
       DATABASE_URL: postgresql+asyncpg://trialmatch:${POSTGRES_PASSWORD}@db:5432/trialmatch
       REDIS_URL: redis://redis:6379/0
@@ -53,6 +54,7 @@ services:
     environment:
       ENVIRONMENT: ${ENVIRONMENT:-local}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      WATCHFILES_FORCE_POLLING: "true" # Docker on a Mac may not report changed files
       DATABASE_URL: postgresql+asyncpg://trialmatch:${POSTGRES_PASSWORD}@db:5432/trialmatch
       REDIS_URL: redis://redis:6379/0
     volumes: ["./backend/app:/srv/app:ro"]
