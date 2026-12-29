@@ -17,6 +17,7 @@ In development. The base works, and you can search real recruiting trials. **Che
 | Live progress that survives a page refresh | Working |
 | Pausing a run to ask a question, and cancelling it | Working |
 | Searching recruiting trials on ClinicalTrials.gov by condition, age, sex and distance | Working |
+| Reading a trial's rules, sites and contacts | Working |
 | Reading patient notes and checking trial rules | Planned |
 | Measuring accuracy | Planned |
 

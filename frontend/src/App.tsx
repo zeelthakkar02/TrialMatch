@@ -5,6 +5,7 @@ import { RequireUser } from './features/auth/RequireUser'
 import { RunPage } from './pages/RunPage'
 import { RunsPage } from './pages/RunsPage'
 import { SearchPage } from './pages/SearchPage'
+import { TrialPage } from './pages/TrialPage'
 
 export function App() {
   return (
@@ -15,6 +16,7 @@ export function App() {
       <Route element={<RequireUser />}>
         <Route element={<AppLayout />}>
           <Route path="/" element={<SearchPage />} />
+          <Route path="/trials/:trialId" element={<TrialPage />} />
           <Route path="/runs" element={<RunsPage />} />
           <Route path="/runs/:runId" element={<RunPage />} />
         </Route>

@@ -7,6 +7,7 @@
 ## Decisions log
 | Date | Decision |
 |---|---|
+| 2026-12-28 | Opened trials are saved in `trials` as the **raw API reply** (JSONB) and refreshed after a day. If ClinicalTrials.gov is down, the older copy is shown with its date. Code, not an LLM, splits the eligibility text into inclusion and exclusion groups; an LLM will split single rules in M3. |
 | 2026-12-28 | Trial search starts with a **form, no LLM**. An LLM (or simple rules) can fill in the same `TrialSearch` fields from a sentence later. Search is `POST /trials/search`, so health details stay out of addresses and logs. Age limits are filtered by the API with `OR ... MISSING`, so trials without a limit stay in. Results are cached in Redis for 10 minutes; storing trials in Postgres comes with ingestion. |
 | 2026-12-19 | Architecture (C1) agreed as-is. |
 | 2026-12-19 | Primary LLM to start: **Groq free tier** (`LLM_PROVIDER=groq`). Embeddings: **Gemini free tier** (`gemini-embedding-001`, output dimensionality 768) behind `integrations/embeddings.py`. Ollama added later as fallback/bake-off candidate, run **natively on macOS** (Docker on macOS has no GPU access) and reached from containers at `http://host.docker.internal:11434`. Final defaults still decided by the M5 bake-off. |

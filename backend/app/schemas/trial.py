@@ -1,10 +1,13 @@
 """The shape of trial searches and results."""
 
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
+from app.integrations.ctgov_client import Contact, Treatment
 from app.integrations.us_cities import US_CITIES
+from app.services.eligibility import RuleGroup
 
 
 def _has_letters(value: str) -> str:
@@ -58,3 +61,32 @@ class TrialResults(BaseModel):
     total: int | None  # only on the first page
     trials: list[Trial]
     next_page_token: str | None
+
+
+class TrialSite(BaseModel):
+    facility: str | None
+    place: str
+    recruiting: bool
+
+
+class TrialDetail(BaseModel):
+    nct_id: str
+    title: str
+    summary: str | None
+    conditions: list[str]
+    phases: list[str]
+    sponsor: str | None
+    sex: str | None
+    min_age: str | None
+    max_age: str | None
+    healthy_volunteers: bool | None
+    status: str | None
+    participants: int | None
+    start_date: str | None
+    completion_date: str | None
+    last_update: str | None  # by the researchers
+    fetched_at: datetime  # by us
+    rule_groups: list[RuleGroup]  # in the order the researchers wrote them
+    treatments: list[Treatment]
+    contacts: list[Contact]
+    sites: list[TrialSite]  # recruiting ones first

@@ -32,13 +32,19 @@ const schema = z
     ...(city && { city, radius_miles: Number(radius) }),
   }))
 
-type Props = { searching: boolean; onSearch: (search: TrialSearch) => void }
+type Props = { initial: TrialSearch | null; searching: boolean; onSearch: (search: TrialSearch) => void }
 
-export function SearchForm({ searching, onSearch }: Props) {
+export function SearchForm({ initial, searching, onSearch }: Props) {
   const cities = useCities()
   const { register, handleSubmit, formState, control } = useForm<z.input<typeof schema>, unknown, TrialSearch>({
     resolver: zodResolver(schema),
-    defaultValues: { condition: '', age: '', sex: '', city: '', radius: '50' },
+    defaultValues: {
+      condition: initial?.condition ?? '',
+      age: initial?.age?.toString() ?? '',
+      sex: initial?.sex ?? '',
+      city: initial?.city ?? '',
+      radius: String(initial?.radius_miles ?? 50),
+    },
   })
   const city = useWatch({ control, name: 'city' })
 
@@ -69,7 +75,8 @@ export function SearchForm({ searching, onSearch }: Props) {
         </SelectField>
         <SelectField label="Near" {...register('city')}>
           <option value="">Anywhere</option>
-          {cities.data?.map((city) => <option key={city}>{city}</option>)}
+          {/* Until the list has loaded, the chosen city is the only one we know. */}
+          {(cities.data ?? (city ? [city] : [])).map((name) => <option key={name}>{name}</option>)}
         </SelectField>
         <SelectField label="Within" disabled={!city} {...register('radius')}>
           {[25, 50, 100, 250].map((miles) => (

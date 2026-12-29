@@ -1,12 +1,11 @@
-import { useState } from 'react'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { SearchForm } from '../features/trials/SearchForm'
 import { TrialCard } from '../features/trials/TrialCard'
-import { useTrialSearch, type TrialSearch } from '../features/trials/useTrials'
+import { useCurrentSearch, useTrialSearch } from '../features/trials/useTrials'
 
 export function SearchPage() {
-  const [search, setSearch] = useState<TrialSearch | null>(null)
+  const [search, setSearch] = useCurrentSearch()
   const { data, error, isFetching, hasNextPage, fetchNextPage, refetch } = useTrialSearch(search)
   const trials = data?.pages.flatMap((page) => page.trials) ?? []
   const total = data?.pages[0].total ?? 0
@@ -17,7 +16,7 @@ export function SearchPage() {
       <p className="mt-2 mb-6 max-w-prose text-muted">
         Search trials on ClinicalTrials.gov that are recruiting now. Only the condition is required.
       </p>
-      <SearchForm searching={isFetching && !data} onSearch={setSearch} />
+      <SearchForm initial={search} searching={isFetching && !data} onSearch={setSearch} />
 
       <section aria-label="Results" className="mt-10">
         <div role="status">

@@ -1,10 +1,12 @@
 """Talks to the public ClinicalTrials.gov API (version 2, no key needed)."""
 
+import re
 from http import HTTPStatus
+from typing import Annotated, Any
 
 import httpx
 import structlog
-from pydantic import AliasPath, BaseModel, Field
+from pydantic import AfterValidator, AliasPath, BaseModel, Field, TypeAdapter
 from tenacity import (
     AsyncRetrying,
     retry_if_exception,
@@ -24,6 +26,21 @@ FIELDS = (
     "NCTId,BriefTitle,BriefSummary,Condition,Phase,LeadSponsorName,Sex,MinimumAge,MaximumAge,"
     "LocationFacility,LocationStatus,LocationCity,LocationState,LocationCountry,LocationGeoPoint"
 )
+
+# One trial, with everything its page shows.
+DETAIL_FIELDS = (
+    f"{FIELDS},OverallStatus,StudyType,EnrollmentCount,StartDate,CompletionDate,"
+    "LastUpdatePostDate,EligibilityCriteria,HealthyVolunteers,InterventionType,InterventionName,"
+    "InterventionDescription,CentralContactName,CentralContactPhone,CentralContactEMail"
+)
+
+
+def unescape(text: str) -> str:
+    r"""The API writes Markdown, so "<5%" arrives as "\<5%"."""
+    return re.sub(r"\\([^\w\s])", r"\1", text)
+
+
+Prose = Annotated[str, AfterValidator(unescape)]
 
 
 class Site(BaseModel):
@@ -46,7 +63,7 @@ class Study(BaseModel):
 
     nct_id: str = Field(validation_alias=_path("identificationModule", "nctId"))
     title: str = Field(validation_alias=_path("identificationModule", "briefTitle"))
-    summary: str | None = Field(None, validation_alias=_path("descriptionModule", "briefSummary"))
+    summary: Prose | None = Field(None, validation_alias=_path("descriptionModule", "briefSummary"))
     conditions: list[str] = Field([], validation_alias=_path("conditionsModule", "conditions"))
     phases: list[str] = Field([], validation_alias=_path("designModule", "phases"))
     sponsor: str | None = Field(
@@ -56,6 +73,44 @@ class Study(BaseModel):
     min_age: str | None = Field(None, validation_alias=_path("eligibilityModule", "minimumAge"))
     max_age: str | None = Field(None, validation_alias=_path("eligibilityModule", "maximumAge"))
     sites: list[Site] = Field([], validation_alias=_path("contactsLocationsModule", "locations"))
+
+
+class Treatment(BaseModel):
+    type: str | None = None
+    name: str
+    description: Prose | None = None
+
+
+class Contact(BaseModel):
+    name: str | None = None
+    phone: str | None = None
+    email: str | None = None
+
+
+class StudyDetail(Study):
+    status: str | None = Field(None, validation_alias=_path("statusModule", "overallStatus"))
+    participants: int | None = Field(
+        None, validation_alias=_path("designModule", "enrollmentInfo", "count")
+    )
+    start_date: str | None = Field(
+        None, validation_alias=_path("statusModule", "startDateStruct", "date")
+    )
+    completion_date: str | None = Field(
+        None, validation_alias=_path("statusModule", "completionDateStruct", "date")
+    )
+    last_update: str | None = Field(
+        None, validation_alias=_path("statusModule", "lastUpdatePostDateStruct", "date")
+    )
+    eligibility: str = Field("", validation_alias=_path("eligibilityModule", "eligibilityCriteria"))
+    healthy_volunteers: bool | None = Field(
+        None, validation_alias=_path("eligibilityModule", "healthyVolunteers")
+    )
+    treatments: list[Treatment] = Field(
+        [], validation_alias=_path("armsInterventionsModule", "interventions")
+    )
+    contacts: list[Contact] = Field(
+        [], validation_alias=_path("contactsLocationsModule", "centralContacts")
+    )
 
 
 class StudyPage(BaseModel):
@@ -72,7 +127,19 @@ def _is_temporary(error: BaseException) -> bool:
     return isinstance(error, httpx.TransportError)
 
 
-async def search_studies(http: httpx.AsyncClient, params: dict[str, str]) -> StudyPage:
+class TrialsUnavailable(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            "TRIALS_UNAVAILABLE",
+            HTTPStatus.SERVICE_UNAVAILABLE,
+            "ClinicalTrials.gov isn't answering right now. Please try again in a minute.",
+        )
+
+
+async def _get[T](
+    http: httpx.AsyncClient, path: str, params: dict[str, str], shape: type[T]
+) -> T | None:
+    """One request, checked against the shape we expect. None means "it doesn't exist"."""
     try:
         async for attempt in AsyncRetrying(
             retry=retry_if_exception(_is_temporary),
@@ -81,15 +148,25 @@ async def search_studies(http: httpx.AsyncClient, params: dict[str, str]) -> Stu
             reraise=True,
         ):
             with attempt:
-                response = await http.get("studies", params={**params, "fields": FIELDS})
+                response = await http.get(path, params=params)
+                if response.status_code == HTTPStatus.NOT_FOUND:
+                    return None
                 response.raise_for_status()
-        return StudyPage.model_validate_json(response.content)
+        return TypeAdapter(shape).validate_json(response.content)
     except (httpx.HTTPError, ValueError) as error:  # ValueError: a reply in an unexpected shape
         # Log the kind of failure only. The address contains what the patient searched for.
         status = error.response.status_code if isinstance(error, httpx.HTTPStatusError) else None
         log.warning("ctgov_failed", error_type=type(error).__name__, status=status)
-        raise AppError(
-            "TRIALS_UNAVAILABLE",
-            HTTPStatus.SERVICE_UNAVAILABLE,
-            "ClinicalTrials.gov isn't answering right now. Please try again in a minute.",
-        ) from None
+        raise TrialsUnavailable from None
+
+
+async def search_studies(http: httpx.AsyncClient, params: dict[str, str]) -> StudyPage:
+    page = await _get(http, "studies", {**params, "fields": FIELDS}, StudyPage)
+    if page is None:  # a search always exists, so the API itself must have moved
+        raise TrialsUnavailable
+    return page
+
+
+async def get_study(http: httpx.AsyncClient, nct_id: str) -> dict[str, Any] | None:
+    """The trial as the API sent it, or None if there is no such trial."""
+    return await _get(http, f"studies/{nct_id}", {"fields": DETAIL_FIELDS}, dict[str, Any])
