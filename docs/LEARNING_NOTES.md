@@ -288,7 +288,7 @@ sequenceDiagram
 - **Subscribe first, then read.** In the other order, an event recorded between the two would be missed.
 - **The API gives its database connection back before streaming.** Otherwise every open page would hold one until the run ended, and the pool would run out.
 
-### Three ways a connection breaks
+### Four ways a connection breaks
 | What happens | How the page notices | What it does |
 |---|---|---|
 | Page refresh | New page load | Opens a stream from event 1 and rebuilds the page |
@@ -316,3 +316,64 @@ A: The run isn't affected, because it lives in the worker. The run ID is in the 
 
 **Q: Why not send the events through Redis only?**
 A: Pub/sub doesn't store messages. A page that connects late or drops for a moment would lose events for good.
+
+---
+
+## M2, part 1: Searching real trials (2026-12-28)
+
+### What happens when you click Search
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant A as Our API
+    participant R as Redis
+    participant C as ClinicalTrials.gov
+    B->>A: POST /trials/search {condition, age, sex, city}
+    A->>A: check every field (Pydantic)
+    A->>R: same search in the last 10 minutes?
+    alt yes
+        R-->>A: saved results
+    else no
+        A->>A: build the parameters
+        A->>C: GET /api/v2/studies?query.cond=...
+        C-->>A: nested JSON, 10 trials
+        A->>A: keep what we show, find the nearest open site
+        A->>R: save for 10 minutes
+    end
+    A-->>B: total, trials, next_page_token
+```
+
+### How each field becomes a parameter
+| Field | Parameter |
+|---|---|
+| Condition | `query.cond=type 2 diabetes` (the API knows synonyms: "T2D" works too) |
+| Always | `filter.overallStatus=RECRUITING` |
+| Age 58 | `filter.advanced=(AREA[MinimumAge]RANGE[MIN, 58 years] OR AREA[MinimumAge]MISSING) AND ...` |
+| Sex | `AREA[Sex](ALL OR FEMALE)` |
+| City + distance | `filter.geo=distance(37.7749,-122.4194,50mi)` |
+
+### What the real API taught us
+- **Missing is not "no".** Many trials state no maximum age. Without `OR ... MISSING`, a search for age 58 found 426 trials. With it, 802.
+- **The search text is a small language.** Brackets, quotes and `NOT` have a meaning, and a stray `(` is an error. We remove them, so a user can't break or change the search.
+- **It has a request limit.** Many requests at once got `429 Too Many Requests`. All our users share one server address, so we cache answers.
+- **Only page 1 has the total.** Our fake API in the tests sent it on every page, so the tests passed while "Show more" was broken. Trying the real website found it.
+
+### Why it is built this way
+- **POST, although it only reads.** A GET puts the condition and age in the address, and addresses end up in browser history and server logs.
+- **Timeouts.** 5 s to connect, 10 s to wait for data. Without them, a slow website would keep our requests open.
+- **One retry, only for temporary problems** (no connection, 5xx). Not for 429, because asking again makes it worse.
+- **The database connection is given back first.** Otherwise a slow outside website would use up our connections.
+- **Tests use `httpx.MockTransport`.** It replaces the network, so tests are fast and don't depend on another website.
+
+### Glossary
+- **Upstream**: a service that our server depends on.
+- **Cache / TTL**: a saved answer, and how long it may be used (here 10 minutes).
+- **Pagination token**: a value from the API that says where the next page starts.
+- **Backoff**: waiting a short, partly random time before a retry.
+
+### Interview Q&A
+**Q: The outside API is down. What does the user see?**
+A: We try once more. Then we return 503 with a clear message and a request ID, and the page shows "Try again". Failures are never cached.
+
+**Q: Why not let an LLM write the URL?**
+A: It could invent parameters, and it would be hard to test. An LLM may fill in the fields, but they go through the same checks, and our code builds the URL.

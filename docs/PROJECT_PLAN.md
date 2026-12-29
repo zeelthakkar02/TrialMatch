@@ -7,6 +7,7 @@
 ## Decisions log
 | Date | Decision |
 |---|---|
+| 2026-12-28 | Trial search starts with a **form, no LLM**. An LLM (or simple rules) can fill in the same `TrialSearch` fields from a sentence later. Search is `POST /trials/search`, so health details stay out of addresses and logs. Age limits are filtered by the API with `OR ... MISSING`, so trials without a limit stay in. Results are cached in Redis for 10 minutes; storing trials in Postgres comes with ingestion. |
 | 2026-12-19 | Architecture (C1) agreed as-is. |
 | 2026-12-19 | Primary LLM to start: **Groq free tier** (`LLM_PROVIDER=groq`). Embeddings: **Gemini free tier** (`gemini-embedding-001`, output dimensionality 768) behind `integrations/embeddings.py`. Ollama added later as fallback/bake-off candidate, run **natively on macOS** (Docker on macOS has no GPU access) and reached from containers at `http://host.docker.internal:11434`. Final defaults still decided by the M5 bake-off. |
 | 2026-12-25 | `arq` 0.28 requires `redis<6`, so redis-py stays on 5.x. Checkpoint tables are managed by LangGraph and ignored by Alembic. Real steps replace the pretend graph in M3. |
@@ -126,6 +127,8 @@ LangGraph checkpoint tables are created by `AsyncPostgresSaver.setup()`.
 | GET | /runs/{id}/events | **SSE**; honors `Last-Event-ID`; replays from `run_events` then tails Redis; `ping` event every 5 s |
 | POST | /runs/{id}/resume | body = answers to interrupt questions, returns 202 |
 | POST | /runs/{id}/cancel | returns 202 |
+| POST | /trials/search | condition, age, sex, city, radius; live from ClinicalTrials.gov, cached 10 min |
+| GET | /trials/cities | cities that the search knows |
 | GET | /trials/{nct_id} | trial plus parsed criteria |
 | GET | /evals/latest | eval results table |
 | GET | /health/live, /health/ready | readiness checks DB, Redis and the LLM provider |
