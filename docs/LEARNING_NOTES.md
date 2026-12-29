@@ -377,3 +377,66 @@ A: We try once more. Then we return 503 with a clear message and a request ID, a
 
 **Q: Why not let an LLM write the URL?**
 A: It could invent parameters, and it would be hard to test. An LLM may fill in the fields, but they go through the same checks, and our code builds the URL.
+
+---
+
+## M2, part 2: The trial page (2026-12-28)
+
+### Where a trial comes from
+```mermaid
+flowchart TD
+    A[GET /trials/NCT...] --> B{Saved less than<br/>a day ago?}
+    B -- yes --> S[Use our copy]
+    B -- no --> C[Ask ClinicalTrials.gov]
+    C -- found --> U[Save or replace it, then use it]
+    C -- no such trial --> N[404 TRIAL_NOT_FOUND]
+    C -- not answering --> O{Any older copy?}
+    O -- yes --> S2[Use it. The page shows its date]
+    O -- no --> E[503 TRIALS_UNAVAILABLE]
+```
+
+### Redis or Postgres?
+| | Search results | One trial |
+|---|---|---|
+| Where | Redis | Postgres |
+| How long | 10 minutes, then gone | Stays, refreshed after a day |
+| Why | Only saves requests | The AI steps will need the rules again |
+
+### Saving with an upsert
+Two people can open the same new trial at the same moment. "Check if it exists, then insert" would fail for the second one. One statement does both:
+```sql
+INSERT INTO trials (nct_id, data, fetched_at) VALUES (...)
+ON CONFLICT (nct_id) DO UPDATE SET data = ..., fetched_at = ...
+```
+
+### Splitting the rules text
+Researchers type the rules as free text. The code reads it line by line and asks: is this a heading, or a rule?
+
+| Line | What the code does |
+|---|---|
+| `Inclusion Criteria:` | Start a "who can join" list |
+| `* HbA1c \>7%` | Add a rule (and turn `\>` into `>`) |
+| `  * under another rule` | Add it one level deeper |
+| `Offspring exclusion criteria include:` | Start a "who can't join" list for this group |
+| `Patients with X may be eligible if:` | Add as a rule. It is an exception, not a new list |
+
+Measured on 200 real trials: 187 have the usual two lists, the other 13 have a different layout, and no rule text was lost. **This measures layout, not correctness: nobody has checked all 200 by hand.**
+
+The first version put 32 exclusion rules under "who can join", because of a line like the last one in the table. In a medical tool a wrong answer is worse than a missing one, so when the code isn't sure, it stays in the current list.
+
+### A bug that only the real browser showed
+- **A blank page.** `useEffect(() => window.scrollTo(0, 0))` returns what `scrollTo` returns. In new browsers that is a promise, but React expects a cleanup function or nothing. Our fake `scrollTo` returned nothing, so the tests passed.
+- **Lesson:** a fake must behave like the real thing. We changed the fake first, saw the test fail, and then fixed the code.
+
+### Glossary
+- **Upsert**: insert a row, or update it if it already exists, in one statement.
+- **JSONB**: a Postgres column type that stores JSON.
+- **Stale data**: a saved copy that may be out of date.
+- **Regression test**: a test that fails if a fixed bug comes back.
+
+### Interview Q&A
+**Q: Why save the raw API reply and not only the fields you show?**
+A: If we improve how we read it, saved trials improve too, without downloading them again. The cost is more storage.
+
+**Q: Why not use an LLM to split the rules?**
+A: Two headings cover most trials, so code is free, instant and always gives the same result. An LLM is worth its cost for the next step: understanding what a single rule means.

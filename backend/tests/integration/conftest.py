@@ -61,18 +61,18 @@ def anyio_backend() -> str:
 
 @pytest.fixture
 async def db(alembic_config: Config) -> AsyncIterator[AsyncSession]:
-    """A database session. All users, and everything they own, are deleted after each test."""
+    """A database session. Everything in it is deleted after each test."""
     engine = create_async_engine(alembic_config.attributes["database_url"], poolclass=NullPool)
     async with AsyncSession(engine, expire_on_commit=False) as session:
         yield session
     await engine.dispose()
-    await _delete_all_users(alembic_config.attributes["database_url"])
+    await _delete_all_rows(alembic_config.attributes["database_url"])
 
 
-async def _delete_all_users(database_url: str) -> None:
+async def _delete_all_rows(database_url: str) -> None:
     engine = create_async_engine(database_url, poolclass=NullPool)
     async with engine.begin() as connection:
-        await connection.execute(text("TRUNCATE users CASCADE"))
+        await connection.execute(text("TRUNCATE users, trials CASCADE"))
     await engine.dispose()
 
 
@@ -83,7 +83,7 @@ def app(alembic_config: Config) -> Iterator[FastAPI]:
     with Redis.from_url(TEST_REDIS_URL) as redis:
         redis.flushdb()
     yield create_app(Settings(database_url=database_url, redis_url=TEST_REDIS_URL))
-    asyncio.run(_delete_all_users(database_url))
+    asyncio.run(_delete_all_rows(database_url))
 
 
 @pytest.fixture
